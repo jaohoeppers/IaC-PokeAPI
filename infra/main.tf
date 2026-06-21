@@ -11,196 +11,27 @@ provider "aws" {
   region = var.aws_region
 }
 
-# Obtém dinamicamente o ID da conta do laboratório para formar as ARNs necessárias
+# -----------------------------------------------------------------------------
+# 1. VERIFICAÇÃO DINÂMICA DE AMBIENTE (Laboratório vs Conta Pessoal)
+# -----------------------------------------------------------------------------
+locals {
+  # Retorna true se um session token de laboratorio for provido
+  is_lab = var.lab_session_token != "" && var.lab_session_token != null
+
+  # Seleciona de forma automatica as credenciais corretas para o manifesto do frontend
+  front_access_key    = local.is_lab ? var.lab_access_key : aws_iam_access_key.front_uploader_key[0].id
+  front_secret_key    = local.is_lab ? var.lab_secret_key : aws_iam_access_key.front_uploader_key[0].secret
+  front_session_token = local.is_lab ? var.lab_session_token : ""
+
+  # Resolve o NOME do Instance Profile de forma compativel com a API do EC2
+  instance_profile_name = local.is_lab ? "LabInstanceProfile" : aws_iam_instance_profile.k3s_profile[0].name
+}
+
+# Obtém dinamicamente o ID da conta AWS ativa
 data "aws_caller_identity" "current" {}
 
 # -----------------------------------------------------------------------------
-# 1. REDE (VPC, Subnets, Gateways e Roteamento)
-# -----------------------------------------------------------------------------
-data "aws_availability_zones" "available" {}
-
-resource "aws_vpc" "main" {
-  cidr_block           = "10.0.0.0/16"
-  enable_dns_hostnames = true
-  enable_dns_support   = true
-  tags                 = { Name = "pokemon-vpc" }
-}
-
-resource "aws_internet_gateway" "gw" {
-  vpc_id = aws_vpc.main.id
-  tags   = { Name = "pokemon-igw" }
-}
-
-resource "aws_subnet" "public_1" {
-  vpc_id                  = aws_vpc.main.id
-  cidr_block              = "10.0.1.0/24"
-  availability_zone       = data.aws_availability_zones.available.names[0]
-  map_public_ip_on_launch = true
-  tags                    = { Name = "pokemon-subnet-public-1" }
-}
-
-resource "aws_subnet" "public_2" {
-  vpc_id                  = aws_vpc.main.id
-  cidr_block              = "10.0.2.0/24"
-  availability_zone       = data.aws_availability_zones.available.names[1]
-  map_public_ip_on_launch = true
-  tags                    = { Name = "pokemon-subnet-public-2" }
-}
-
-resource "aws_subnet" "private_1" {
-  vpc_id            = aws_vpc.main.id
-  cidr_block        = "10.0.3.0/24"
-  availability_zone = data.aws_availability_zones.available.names[0]
-  tags              = { Name = "pokemon-subnet-private-1" }
-}
-
-resource "aws_subnet" "private_2" {
-  vpc_id            = aws_vpc.main.id
-  cidr_block        = "10.0.4.0/24"
-  availability_zone = data.aws_availability_zones.available.names[1]
-  tags              = { Name = "pokemon-subnet-private-2" }
-}
-
-resource "aws_eip" "nat" {
-  domain = "vpc"
-}
-
-resource "aws_nat_gateway" "nat" {
-  allocation_id = aws_eip.nat.id
-  subnet_id     = aws_subnet.public_1.id
-  tags          = { Name = "pokemon-nat-gateway" }
-
-  # Garante que o gateway público esteja pronto antes de provisionar o NAT
-  depends_on = [aws_internet_gateway.gw]
-}
-
-resource "aws_route_table" "public" {
-  vpc_id = aws_vpc.main.id
-  route {
-    cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.gw.id
-  }
-}
-
-resource "aws_route_table_association" "pub_1" {
-  subnet_id      = aws_subnet.public_1.id
-  route_table_id = aws_route_table.public.id
-}
-
-resource "aws_route_table_association" "pub_2" {
-  subnet_id      = aws_subnet.public_2.id
-  route_table_id = aws_route_table.public.id
-}
-
-resource "aws_route_table" "private" {
-  vpc_id = aws_vpc.main.id
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.nat.id
-  }
-}
-
-resource "aws_route_table_association" "pvt_1" {
-  subnet_id      = aws_subnet.private_1.id
-  route_table_id = aws_route_table.private.id
-}
-
-resource "aws_route_table_association" "pvt_2" {
-  subnet_id      = aws_subnet.private_2.id
-  route_table_id = aws_route_table.private.id
-}
-
-# -----------------------------------------------------------------------------
-# 2. GRUPOS DE SEGURANÇA (Security Groups)
-# -----------------------------------------------------------------------------
-resource "aws_security_group" "alb_sg" {
-  name   = "pokemon-alb-sg"
-  vpc_id = aws_vpc.main.id
-  ingress {
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-}
-
-resource "aws_security_group" "k3s_sg" {
-  name   = "pokemon-k3s-sg"
-  vpc_id = aws_vpc.main.id
-  ingress {
-    from_port = 0
-    to_port   = 0
-    protocol  = "-1"
-    self      = true
-  }
-  ingress {
-    from_port       = 31521
-    to_port         = 31521
-    protocol        = "tcp"
-    security_groups = [aws_security_group.alb_sg.id]
-  }
-  ingress {
-    from_port   = 6443
-    to_port     = 6443
-    protocol    = "tcp"
-    cidr_blocks = ["10.0.0.0/16"]
-  }
-  ingress {
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-}
-
-resource "aws_security_group" "lambda_sg" {
-  name   = "pokemon-lambda-sg"
-  vpc_id = aws_vpc.main.id
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-}
-
-resource "aws_security_group" "rds_sg" {
-  name   = "pokemon-rds-sg"
-  vpc_id = aws_vpc.main.id
-  ingress {
-    from_port       = 5432
-    to_port         = 5432
-    protocol        = "tcp"
-    security_groups = [aws_security_group.lambda_sg.id, aws_security_group.k3s_sg.id]
-  }
-  ingress {
-    from_port   = 5432
-    to_port     = 5432
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"] # Acesso público direto liberado do seu PC local
-  }
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-}
-
-# -----------------------------------------------------------------------------
-# 3. FILA SQS
+# FILA SQS
 # -----------------------------------------------------------------------------
 resource "aws_sqs_queue" "pokemon_queue" {
   name                       = "pokemon-queue"
@@ -208,35 +39,31 @@ resource "aws_sqs_queue" "pokemon_queue" {
 }
 
 # -----------------------------------------------------------------------------
-# 4. BANCO DE DADOS (RDS PostgreSQL Público)
+# BANCO DE DADOS (Amazon DynamoDB - Distribuído nativamente em Multi-AZ)
 # -----------------------------------------------------------------------------
-resource "aws_db_subnet_group" "rds" {
-  name       = "pokemon-rds-subnet-group"
-  subnet_ids = [aws_subnet.public_1.id, aws_subnet.public_2.id] # RDS movido para subnets públicas
-}
+resource "aws_dynamodb_table" "pokemons" {
+  name         = "pokemons"
+  billing_mode = "PAY_PER_REQUEST" 
+  hash_key     = "id"              
 
-resource "aws_db_instance" "postgres" {
-  identifier             = "pokemon-rds-db"
-  allocated_storage      = 20
-  engine                 = "postgres"
-  engine_version         = "16.3"
-  instance_class         = "db.t3.micro" # Free Tier
-  db_name                = var.db_name
-  username               = var.db_user
-  password               = var.db_password
-  db_subnet_group_name   = aws_db_subnet_group.rds.name
-  vpc_security_group_ids = [aws_security_group.rds_sg.id]
-  skip_final_snapshot    = true
-  publicly_accessible    = true # Libera o IP público do banco para acesso local
+  attribute {
+    name = "id"
+    type = "N"
+  }
+
+  tags = { Name = "pokemon-dynamodb-table" }
 }
 
 # -----------------------------------------------------------------------------
-# 5. PROCESSADOR (AWS Lambda usando o LabRole)
+# PROCESSADOR (AWS Lambda usando o LabRole)
 # -----------------------------------------------------------------------------
 resource "aws_lambda_function" "pokemon_lambda" {
   filename      = "../back/deployment_package.zip"
   function_name = "pokemon-sqs-consumer"
-  role          = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/LabRole" # Utiliza a Role nativa do laboratório
+  
+  # Escolhe dinamicamente entre LabRole (Se laboratorio) ou a Custom Role (Se pessoal)
+  role          = local.is_lab ? "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/LabRole" : aws_iam_role.lambda_role[0].arn
+  
   handler       = "lambda_function.lambda_handler"
   runtime       = "python3.12"
   timeout       = 10
@@ -248,11 +75,7 @@ resource "aws_lambda_function" "pokemon_lambda" {
 
   environment {
     variables = {
-      DB_HOST     = aws_db_instance.postgres.address
-      DB_NAME     = var.db_name
-      DB_USER     = var.db_user
-      DB_PASSWORD = var.db_password
-      DB_PORT     = "5432"
+      TABLE_NAME = aws_dynamodb_table.pokemons.name
     }
   }
 }
@@ -264,7 +87,7 @@ resource "aws_lambda_event_source_mapping" "sqs_trigger" {
 }
 
 # -----------------------------------------------------------------------------
-# 6. SISTEMA DE PARÂMETROS (AWS SSM)
+# SISTEMA DE PARÂMETROS (AWS SSM)
 # -----------------------------------------------------------------------------
 resource "aws_ssm_parameter" "k3s_master_ip" {
   name  = "/k3s/master_ip"
@@ -281,40 +104,35 @@ resource "aws_ssm_parameter" "k3s_token" {
 }
 
 # -----------------------------------------------------------------------------
-# 7. CLUSTER K3S - MÁQUINA MASTER (EC2 Pública com LabInstanceProfile)
+# CLUSTER K3S - MÁQUINA MASTER (EC2 Pública com LabInstanceProfile)
 # -----------------------------------------------------------------------------
 resource "aws_instance" "k3s_master" {
   ami                    = "ami-0c7217cdde317cfec" # Ubuntu 22.04 LTS
-  instance_type          = "t3.micro"
+  instance_type          = "t3.small"
   subnet_id              = aws_subnet.public_1.id
   vpc_security_group_ids = [aws_security_group.k3s_sg.id]
-  iam_instance_profile   = "LabInstanceProfile" # Utiliza o Perfil de Instância nativo do laboratório
+  
+  # Alterado para ler o NOME do perfil
+  iam_instance_profile   = local.instance_profile_name
 
   # Script de inicialização resiliente do Master
   user_data = <<-EOF
               #!/bin/bash
               
-              # Loop para aguardar a liberação do instalador (APT)
               until apt-get update -y && apt-get install curl awscli -y; do
                 echo "Conectividade indisponível ou instalador bloqueado. Tentando novamente..."
                 sleep 5
               done
 
-              # Instala o K3s Server
               curl -sfL https://get.k3s.io | sh -
 
-              # Aguarda a inicialização e extrai o Token do K3s
               sleep 20
               TOKEN=$(cat /var/lib/rancher/k3s/server/node-token)
-              
-              # Obtém o IP Privado de forma local para evitar falhas do IMDSv2
               PRIVATE_IP=$(hostname -I | awk '{print $1}')
 
-              # Grava os dados no SSM Parameter Store para leitura dos Workers
               aws ssm put-parameter --name "/k3s/master_ip" --value "$PRIVATE_IP" --type "String" --overwrite --region ${var.aws_region}
               aws ssm put-parameter --name "/k3s/node_token" --value "$TOKEN" --type "String" --overwrite --region ${var.aws_region}
 
-              # Cria o manifesto do Kubernetes contendo o Session Token temporário injetado pelo Terraform
               cat << 'MANIFEST' > /tmp/front-manifest.yaml
               apiVersion: v1
               kind: ConfigMap
@@ -332,9 +150,9 @@ resource "aws_instance" "k3s_master" {
                 namespace: default
               type: Opaque
               stringData:
-                VITE_AWS_ACCESS_KEY_ID: "${var.lab_access_key}"
-                VITE_AWS_SECRET_ACCESS_KEY: "${var.lab_secret_key}"
-                VITE_AWS_SESSION_TOKEN: "${var.lab_session_token}"
+                VITE_AWS_ACCESS_KEY_ID: "${local.front_access_key}"
+                VITE_AWS_SECRET_ACCESS_KEY: "${local.front_secret_key}"
+                VITE_AWS_SESSION_TOKEN: "${local.front_session_token}"
               ---
               apiVersion: apps/v1
               kind: Deployment
@@ -384,7 +202,6 @@ resource "aws_instance" "k3s_master" {
                     nodePort: 31521
               MANIFEST
 
-              # Aguarda o Kubernetes API Server aceitar requisições e aplica o manifesto do frontend
               until k3s kubectl get nodes; do sleep 5; done
               k3s kubectl apply -f /tmp/front-manifest.yaml
               EOF
@@ -393,15 +210,16 @@ resource "aws_instance" "k3s_master" {
 }
 
 # -----------------------------------------------------------------------------
-# 8. CLUSTER K3S - WORKERS (Auto Scaling Group com LabInstanceProfile)
+# CLUSTER K3S - WORKERS (Auto Scaling Group com LabInstanceProfile)
 # -----------------------------------------------------------------------------
 resource "aws_launch_template" "k3s_worker" {
   name_prefix   = "pokemon-k3s-worker-"
   image_id      = "ami-0c7217cdde317cfec" # Ubuntu 22.04 LTS
-  instance_type = "t3.micro"
+  instance_type = "t3.small"
 
+  # Alterado de "arn" para "name" para receber o nome compativel
   iam_instance_profile {
-    name = "LabInstanceProfile" # Utiliza o perfil nativo do laboratório
+    name = local.instance_profile_name
   }
 
   network_interfaces {
@@ -409,17 +227,14 @@ resource "aws_launch_template" "k3s_worker" {
     security_groups             = [aws_security_group.k3s_sg.id]
   }
 
-  # Script resiliente dos Workers
   user_data = base64encode(<<-EOF
               #!/bin/bash
               
-              # Loop para aguardar a liberação do instalador (APT) e conectividade estável do NAT Gateway
               until apt-get update -y && apt-get install curl awscli -y; do
                 echo "Conectividade indisponível ou instalador bloqueado. Tentando novamente..."
                 sleep 5
               done
 
-              # Loop para esperar que o Master publique o IP e o Token no SSM
               while true; do
                 MASTER_IP=$(aws ssm get-parameter --name "/k3s/master_ip" --query "Parameter.Value" --output text --region ${var.aws_region})
                 TOKEN=$(aws ssm get-parameter --name "/k3s/node_token" --query "Parameter.Value" --output text --region ${var.aws_region})
@@ -431,7 +246,6 @@ resource "aws_launch_template" "k3s_worker" {
                 sleep 10
               done
 
-              # Instala o K3s Agent (Worker) apontando para o nó Master
               curl -sfL https://get.k3s.io | K3S_URL="https://$MASTER_IP:6443" K3S_TOKEN="$TOKEN" sh -
               EOF
   )
@@ -471,8 +285,9 @@ resource "aws_autoscaling_policy" "cpu_scaling" {
   }
 }
 
+
 # -----------------------------------------------------------------------------
-# 9. LOAD BALANCER PÚBLICO (ALB)
+# LOAD BALANCER PÚBLICO (ALB)
 # -----------------------------------------------------------------------------
 resource "aws_lb" "alb" {
   name               = "pokemon-alb"

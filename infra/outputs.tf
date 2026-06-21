@@ -3,7 +3,7 @@ output "load_balancer_dns" {
   description = "Acesse este endereço no seu navegador para ver o frontend da aplicação"
 }
 
-output "database_endpoint" {
-  value       = aws_db_instance.postgres.endpoint
-  description = "Endereço do banco de dados (Host:Port) para conexão"
+output "dynamodb_table_name" {
+  value       = aws_dynamodb_table.pokemons.name
+  description = "Nome da tabela criada no DynamoDB"
 }

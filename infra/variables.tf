@@ -1,42 +1,32 @@
 variable "aws_region" {
   type        = string
   default     = "us-east-1"
-  description = "Região da AWS para deploy da infraestrutura"
+  description = "Regiao da AWS para deploy da infraestrutura"
 }
 
 variable "db_name" {
   type        = string
   default     = "pokemon_db"
-  description = "Nome do banco de dados PostgreSQL"
-}
-
-variable "db_user" {
-  type        = string
-  default     = "postgres_user"
-  description = "Usuário master do banco de dados"
-}
-
-variable "db_password" {
-  type        = string
-  default     = "SenhaSuperSegura123!"
-  sensitive   = true
-  description = "Senha master do banco de dados"
+  description = "Nome da tabela ou banco de dados de persistencia"
 }
 
 variable "lab_access_key" {
   type        = string
+  default     = ""
   sensitive   = true
-  description = "Access Key ID temporária fornecida pelo laboratório da AWS"
+  description = "Access Key ID temporaria do laboratorio (deixe vazio para conta pessoal)"
 }
 
 variable "lab_secret_key" {
   type        = string
+  default     = ""
   sensitive   = true
-  description = "Secret Access Key temporária fornecida pelo laboratório da AWS"
+  description = "Secret Access Key temporaria do laboratorio (deixe vazio para conta pessoal)"
 }
 
 variable "lab_session_token" {
   type        = string
+  default     = ""
   sensitive   = true
-  description = "Session Token temporário fornecido pelo laboratório da AWS"
+  description = "Session Token temporario do laboratorio (deixe vazio para conta pessoal)"
 }

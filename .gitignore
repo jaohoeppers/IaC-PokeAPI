@@ -2,4 +2,5 @@ infra/.terraform/
 infra/terraform.tfstate
 infra/terraform.tfstate.backup
 infra/.terraform.lock.hcl
-infra/terraform-admin_accessKeys.csv
+infra/terraform.tfvars
+infra/tfplan
