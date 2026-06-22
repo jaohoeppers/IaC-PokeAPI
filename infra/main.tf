@@ -78,6 +78,10 @@ resource "aws_lambda_function" "pokemon_lambda" {
       TABLE_NAME = aws_dynamodb_table.pokemons.name
     }
   }
+
+  tracing_config {
+    mode = "Active"
+  }
 }
 
 resource "aws_lambda_event_source_mapping" "sqs_trigger" {
@@ -324,5 +328,43 @@ resource "aws_lb_listener" "http" {
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.tg.arn
+  }
+}
+
+# -----------------------------------------------------------------------------
+# ALARMES DE OBSERVABILIDADE (CloudWatch Metrics & Alarms)
+# -----------------------------------------------------------------------------
+
+# Alarme para monitorar congestionamento na fila do SQS
+resource "aws_cloudwatch_metric_alarm" "sqs_congestion" {
+  alarm_name          = "pokemon-sqs-congestion-alarm"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = "1"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  namespace           = "AWS/SQS"
+  period              = "120" # 2 minutos
+  statistic           = "Maximum"
+  threshold           = "10"  # Dispara se houver mais de 10 mensagens acumuladas
+  alarm_description   = "Alerta se a fila de Pokemons estiver acumulando mensagens sem processar."
+  
+  dimensions = {
+    QueueName = aws_sqs_queue.pokemon_queue.name
+  }
+}
+
+# Alarme para monitorar erros de execucao no Lambda
+resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
+  alarm_name          = "pokemon-lambda-error-alarm"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = "1"
+  metric_name         = "Errors"
+  namespace           = "AWS/Lambda"
+  period              = "60" # 1 minuto
+  statistic           = "Sum"
+  threshold           = "0"  # Dispara com qualquer erro acima de 0
+  alarm_description   = "Alerta se houver alguma falha ou excecao durante o salvamento de dados no DynamoDB."
+  
+  dimensions = {
+    FunctionName = aws_lambda_function.pokemon_lambda.function_name
   }
 }
