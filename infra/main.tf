@@ -175,7 +175,7 @@ resource "aws_instance" "k3s_master" {
                   spec:
                     containers:
                     - name: front-container
-                      image: jaohoeppers/front_pokeapi:v1.1
+                      image: jaohoeppers/front_pokeapi:v1.2
                       ports:
                       - containerPort: 3000
                       envFrom:

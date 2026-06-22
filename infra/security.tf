@@ -66,7 +66,7 @@ resource "aws_iam_role_policy_attachment" "lambda_dynamodb" {
 resource "aws_iam_role_policy_attachment" "lambda_xray" {
   count      = local.is_lab ? 0 : 1
   role       = aws_iam_role.lambda_role[0].name
-  policy_arn = "arn:aws:policy/AWSXRayDaemonWriteAccess"
+  policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
 }
 
 # Perfil de Instância para as EC2 do K3s (Conta Pessoal)
