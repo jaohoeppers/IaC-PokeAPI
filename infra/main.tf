@@ -164,7 +164,7 @@ resource "aws_instance" "k3s_master" {
                 name: front-pokeapi
                 namespace: default
               spec:
-                replicas: 2
+                replicas: 1
                 selector:
                   matchLabels:
                     app: front-pokeapi
@@ -175,7 +175,7 @@ resource "aws_instance" "k3s_master" {
                   spec:
                     containers:
                     - name: front-container
-                      image: jaohoeppers/front_pokeapi:v1.2
+                      image: jaohoeppers/front_pokeapi:v1.8
                       ports:
                       - containerPort: 3000
                       envFrom:
